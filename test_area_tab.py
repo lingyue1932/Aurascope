@@ -1604,22 +1604,134 @@ class AreaUITests(unittest.TestCase):
         self.assertEqual(body.objectName(), 'CollapseBody')
         self.assertTrue(body.isVisible())
 
-    def test_main_window_has_six_tabs_with_roi_combined(self):
+    def test_main_window_has_seven_tabs_with_roi_combined(self):
         with patch.dict(os.environ, {'AURASCOPE_RECIPE_DIR': str(self.root / 'recipes')}):
             from main_window import MainWindow
             window = MainWindow()
             try:
                 tabs = window.tab_widget
-                self.assertEqual(tabs.count(), 6)
-                self.assertEqual([tabs.tabText(i).strip() for i in range(6)],
+                self.assertEqual(tabs.count(), 7)
+                self.assertEqual([tabs.tabText(i).strip() for i in range(7)],
                                  ['ROI', '空洞分析', '示教/批量', '剪切力计算',
-                                  '物料计数', '图像拼接'])
+                                  '平面度计算', '物料计数', '图像拼接'])
                 self.assertIs(tabs.widget(0), window.area_tab)
+                self.assertIs(tabs.widget(4), window.flatness_tab)
                 self.assertFalse(hasattr(window, 'measure_tab'))
             finally:
                 window.close()
                 window.deleteLater()
                 self.app.processEvents()
+
+    def test_main_window_undo_dispatches_to_flatness_tab_when_active(self):
+        # 焦点不在 Tab 内时 Ctrl+Z 走主窗口 on_undo，平面度页激活时必须转给 Tab
+        env = {'AURASCOPE_RECIPE_DIR': str(self.root / 'recipes'),
+               'AURASCOPE_FLATNESS_FILE': str(self.root / 'flatness.json')}
+        with patch.dict(os.environ, env), patch('main_window.show_info') as info:
+            from main_window import MainWindow
+            window = MainWindow()
+            try:
+                tab = window.flatness_tab
+                for inp, v in zip(tab.inp_z, ('60', '41', '28', '49')):
+                    inp.setText(v)
+                tab.inp_len.setText('19.5')
+                tab.inp_wid.setText('19.5')
+                tab.btn_add.click()
+                self.assertEqual(len(tab._records), 1)
+                window.tab_widget.setCurrentIndex(4)
+                window.on_undo()
+                self.assertEqual(tab._records, [])
+                info.assert_not_called()   # 不该弹空洞分析的「没有更多可撤销」
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
+    # ---- 导航条拖动排序 ----
+
+    def _module_env(self):
+        env = {'AURASCOPE_RECIPE_DIR': 'recipes',
+               'AURASCOPE_FLATNESS_FILE': 'flatness.json',
+               'AURASCOPE_SETTINGS_FILE': 'settings.ini'}
+        return patch.dict(os.environ, {k: str(self.root / v) for k, v in env.items()})
+
+    def _new_window(self):
+        from main_window import MainWindow
+        window = MainWindow()
+        self.addCleanup(self._dispose_window, window)
+        return window
+
+    def _dispose_window(self, window):
+        window.close()
+        window.deleteLater()
+        self.app.processEvents()
+
+    @staticmethod
+    def _button_names(window):
+        return [b.text() for b in window.module_buttons]
+
+    def test_module_buttons_follow_tab_order_by_default(self):
+        with self._module_env():
+            window = self._new_window()
+            tabs = window.tab_widget
+            self.assertEqual(self._button_names(window),
+                             [tabs.tabText(i).strip() for i in range(tabs.count())])
+
+    def test_drop_on_another_button_moves_source_there(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = {b.text(): b for b in window.module_buttons}
+            # 把末尾的「图像拼接」拖到「ROI」上 → 跑到最前
+            buttons['ROI'].drop_received.emit(buttons['图像拼接'])
+            self.assertEqual(self._button_names(window)[:2], ['图像拼接', 'ROI'])
+            self.assertEqual(len(window.module_buttons), window.tab_widget.count())
+            # 点击映射仍正确：点「图像拼接」切到拼接页，高亮也在拼接按钮上
+            buttons['图像拼接'].click()
+            self.assertIs(window.tab_widget.currentWidget(), window.stitching_tab)
+            self.assertTrue(buttons['图像拼接'].isChecked())
+            self.assertFalse(buttons['ROI'].isChecked())
+            # 再把「图像拼接」往右拖到「空洞分析」上 → 落在空洞分析左边
+            buttons['空洞分析'].drop_received.emit(buttons['图像拼接'])
+            self.assertEqual(self._button_names(window)[:3],
+                             ['ROI', '图像拼接', '空洞分析'])
+            # 把「示教/批量」拖到「ROI」上 → 插到 ROI 原位置
+            buttons['ROI'].drop_received.emit(buttons['示教/批量'])
+            self.assertEqual(self._button_names(window),
+                             ['示教/批量', 'ROI', '图像拼接', '空洞分析', '剪切力计算',
+                              '平面度计算', '物料计数'])
+            buttons['ROI'].click()
+            self.assertIs(window.tab_widget.currentWidget(), window.area_tab)
+
+    def test_module_order_persisted_and_restored(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = {b.text(): b for b in window.module_buttons}
+            buttons['ROI'].drop_received.emit(buttons['平面度计算'])
+            expected = self._button_names(window)
+            self.assertEqual(expected[0], '平面度计算')
+            # 第二个窗口读同一份 ini，顺序一致
+            window2 = self._new_window()
+            self.assertEqual(self._button_names(window2), expected)
+
+    def test_stale_saved_order_falls_back_to_default(self):
+        with self._module_env():
+            from PyQt6.QtCore import QSettings
+            QSettings(str(self.root / 'settings.ini'),
+                      QSettings.Format.IniFormat).setValue(
+                'ui/module_order', ['不存在的页', 'ROI', '空洞分析', '示教/批量',
+                                    '剪切力计算', '平面度计算', '物料计数', '图像拼接'])
+            window = self._new_window()
+            tabs = window.tab_widget
+            self.assertEqual(self._button_names(window),
+                             [tabs.tabText(i).strip() for i in range(tabs.count())])
+
+    def test_page_tab_switch_highlights_button_after_reorder(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = {b.text(): b for b in window.module_buttons}
+            buttons['ROI'].drop_received.emit(buttons['图像拼接'])
+            window.tab_widget.setCurrentWidget(window.flatness_tab)
+            self.assertTrue(buttons['平面度计算'].isChecked())
+            self.assertFalse(buttons['图像拼接'].isChecked())
 
 
 if __name__ == '__main__':

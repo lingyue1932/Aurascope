@@ -11,6 +11,7 @@
 | **空洞分析** | 金锡焊料 X 光 / SEM 图空洞率检测，支持阈值二值化、局部阈值笔刷、Canny 边缘验证、圆度过滤 |
 | **距离测量** | 标定像素比后两点测距，支持批量测量与统计 |
 | **剪切力计算** | 按 MIL-STD-883H Method 2019.9 标准计算芯片剪切力要求值 |
+| **平面度计算** | MEMS 四角 Z 值与外形尺寸 → 斜角长度 / 高度差 / 对角倾角，支持多行记录、合格判定与 CSV 导出 |
 | **物料计数** | 蓝膜 LD / Submount 离散物料自动计数，支持框选区域、手动增删 |
 
 ## 快速开始
@@ -57,6 +58,8 @@ python main.py
 ├── stitching_tab.py     # 图像拼接 Tab
 ├── stitching_canvas.py  # 图像拼接画布
 ├── shear_tab.py         # 剪切力计算 Tab
+├── flatness_tab.py      # 平面度计算 Tab
+├── flatness.py          # 平面度计算公式
 ├── counting_tab.py      # 物料计数 Tab
 ├── counting_canvas.py   # 物料计数画布
 ├── styles.py            # 全局样式表

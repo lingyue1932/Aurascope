@@ -40,10 +40,12 @@ from ui_components import (align_right, create_primary_button,
                            create_danger_button, create_step_title,
                            create_info_label, create_success_label,
                            create_slider_with_label, create_checkbox,
-                           create_groupbox, CollapsibleSection, TitleBar)
+                           create_groupbox, CollapsibleSection, TitleBar,
+                           DraggableModuleTab)
 # 距离测量已并入 ROI Tab，原独立 Tab 暂停挂载。
 # from measure_tab import MeasureTab
 from shear_tab import ShearTab
+from flatness_tab import FlatnessTab
 from counting_tab import CountingTab
 from area_tab import DefectAreaTab
 from stitching_tab import StitchingTab
@@ -160,11 +162,15 @@ class MainWindow(QMainWindow):
         self.shear_tab = ShearTab()
         self.tab_widget.addTab(self.shear_tab, "剪切力计算")
 
-        # Tab 5: 物料计数
+        # Tab 5: 平面度计算
+        self.flatness_tab = FlatnessTab()
+        self.tab_widget.addTab(self.flatness_tab, "平面度计算")
+
+        # Tab 6: 物料计数
         self.counting_tab = CountingTab()
         self.tab_widget.addTab(self.counting_tab, "物料计数")
 
-        # Tab 6: 图像拼接
+        # Tab 7: 图像拼接
         self.stitching_tab = StitchingTab()
         self.tab_widget.addTab(self.stitching_tab, "图像拼接")
 
@@ -211,26 +217,33 @@ class MainWindow(QMainWindow):
                         QPixmap(resource_path('logo.png')))
 
     def _build_app_header(self):
-        """模块导航条：与标题栏形成「窗口 chrome → 功能模块」两层。"""
+        """模块导航条：与标题栏形成「窗口 chrome → 功能模块」两层。
+
+        按钮可按住拖到另一个按钮上换位，顺序存 ui/module_order。
+        点击与高亮都按 tab_key（Tab 名）匹配，不依赖按钮序号。
+        """
         header = QFrame()
         header.setObjectName('AppHeader')
         header.setFixedHeight(56)
         layout = QHBoxLayout(header)
         layout.setContentsMargins(16, 0, 16, 0)
         layout.setSpacing(8)
+        self.module_layout = layout
 
         self.module_group = QButtonGroup(self)
         self.module_group.setExclusive(True)
         self.module_buttons = []
         for index in range(self.tab_widget.count()):
-            button = QPushButton(self.tab_widget.tabText(index).strip())
+            key = self.tab_widget.tabText(index).strip()
+            button = DraggableModuleTab(key, key)
             button.setObjectName('ModuleTab')
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setAccessibleName(button.text())
-            button.clicked.connect(
-                lambda _=False, i=index: self.tab_widget.setCurrentIndex(i))
-            self.module_group.addButton(button, index)
+            button.setAccessibleName(key)
+            button.setToolTip(f'{key}（按住可拖动调整顺序）')
+            button.clicked.connect(lambda _=False, k=key: self._activate_module(k))
+            button.drop_received.connect(self._reorder_module_tab)
+            self.module_group.addButton(button)
             self.module_buttons.append(button)
             layout.addWidget(button)
         layout.addStretch()
@@ -238,9 +251,59 @@ class MainWindow(QMainWindow):
         self._sync_module_tabs(self.tab_widget.currentIndex())
         return header
 
+    def _activate_module(self, key):
+        for i in range(self.tab_widget.count()):
+            if self.tab_widget.tabText(i).strip() == key:
+                self.tab_widget.setCurrentIndex(i)
+                return
+
     def _sync_module_tabs(self, index):
-        for i, button in enumerate(getattr(self, 'module_buttons', [])):
-            button.setChecked(i == index)
+        key = self.tab_widget.tabText(index).strip() if index >= 0 else ''
+        for button in getattr(self, 'module_buttons', []):
+            button.setChecked(button.tab_key == key)
+
+    def _reorder_module_tab(self, source):
+        """目标按钮（sender）收到拖放：把源按钮插到目标当前位置。"""
+        target = self.sender()
+        if target is None or source is target:
+            return
+        if source not in self.module_buttons or target not in self.module_buttons:
+            return
+        self.module_buttons.remove(source)
+        self.module_buttons.insert(self.module_buttons.index(target), source)
+        self._relayout_module_buttons()
+        self._save_module_order()
+
+    def _relayout_module_buttons(self):
+        layout = self.module_layout
+        while layout.count():
+            layout.takeAt(0)
+        for button in self.module_buttons:
+            layout.addWidget(button)
+        layout.addStretch()
+
+    def _apply_module_order(self, order):
+        """按保存的顺序重排按钮；与当前 Tab 集合对不上则保持默认。"""
+        if isinstance(order, str):
+            order = [order] if order else []
+        keys = [button.tab_key for button in self.module_buttons]
+        if not order or sorted(order) != sorted(keys):
+            return False
+        by_key = {button.tab_key: button for button in self.module_buttons}
+        self.module_buttons = [by_key[k] for k in order]
+        self._relayout_module_buttons()
+        return True
+
+    def _save_module_order(self):
+        self._settings().setValue('ui/module_order',
+                                  [button.tab_key for button in self.module_buttons])
+
+    def _settings(self):
+        """QSettings：默认注册表；AURASCOPE_SETTINGS_FILE 指向 ini 时走文件（测试隔离用）。"""
+        override = os.environ.get('AURASCOPE_SETTINGS_FILE')
+        if override:
+            return QSettings(override, QSettings.Format.IniFormat)
+        return QSettings('Aurascope', 'Aurascope')
 
     # ========== 菜单 / 最近打开 ==========
     def _build_menu(self):
@@ -428,7 +491,7 @@ class MainWindow(QMainWindow):
         if os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
             return
         value = os.path.abspath(value)
-        settings = QSettings('Aurascope', 'Aurascope')
+        settings = self._settings()
         items = [item for item in self._recent_list(settings, key)
                  if os.path.normcase(item) != os.path.normcase(value)]
         items.insert(0, value)
@@ -446,7 +509,7 @@ class MainWindow(QMainWindow):
         if menu is None:
             return
         menu.clear()
-        settings = QSettings('Aurascope', 'Aurascope')
+        settings = self._settings()
         images = self._recent_list(settings, 'recent/images')
         batches = self._recent_list(settings, 'recent/batches')
         if not images and not batches:
@@ -490,7 +553,7 @@ class MainWindow(QMainWindow):
         }
 
     def _restore_window_state(self):
-        settings = QSettings('Aurascope', 'Aurascope')
+        settings = self._settings()
         geometry = settings.value('ui/geometry')
         if geometry is not None:
             self.restoreGeometry(geometry)
@@ -498,6 +561,8 @@ class MainWindow(QMainWindow):
         window_state = settings.value('ui/window_state')
         if window_state is not None:
             self.restoreState(window_state)
+        # 导航按钮顺序：与当前 Tab 集合对不上（改名 / 增删页）就保持默认
+        self._apply_module_order(settings.value('ui/module_order'))
         try:
             index = int(settings.value('ui/tab', 0))
         except (TypeError, ValueError):
@@ -529,7 +594,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if os.environ.get('QT_QPA_PLATFORM') != 'offscreen':
-            settings = QSettings('Aurascope', 'Aurascope')
+            settings = self._settings()
             settings.setValue('ui/geometry', self.saveGeometry())
             settings.setValue('ui/window_state', self.saveState())
             settings.setValue('ui/tab', self.tab_widget.currentIndex())
@@ -1619,7 +1684,10 @@ class MainWindow(QMainWindow):
             self.undo_stack.pop(0)
 
     def on_undo(self):
-        """撤销到上一个状态"""
+        """撤销到上一个状态（平面度页激活时转给该页自己的撤回栈）"""
+        if self.tab_widget.currentWidget() is self.flatness_tab:
+            self.flatness_tab.undo()
+            return
         if not self.undo_stack:
             show_info(self, '提示', '没有更多可撤销的操作')
             return

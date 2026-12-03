@@ -76,7 +76,7 @@ class AboutDialog(QDialog):
                 ('版本', APP_VERSION),
                 ('构建日期', build_date()),
                 ('许可', 'MIT License'),
-                ('联系', 'Innolight · 工艺工程'),
+                ('联系', 'Innolight · R&D· 工艺· lingyue'),
         ):
             lo.addLayout(self._info_row(label, value))
         self._dir_row(lo, '数据目录', self._data_dir)

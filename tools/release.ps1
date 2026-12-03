@@ -94,7 +94,7 @@ if (-not $SkipTests) {
     $env:PYTHONIOENCODING = 'utf-8'
     $env:QT_QPA_PLATFORM = 'offscreen'
     & (Join-Path $root 'venv\Scripts\python.exe') -B -m unittest `
-        test_area_tab test_teach_batch_logic test_update_check test_updater test_shear 2>&1 |
+        test_area_tab test_teach_batch_logic test_update_check test_updater test_shear test_flatness 2>&1 |
         Select-Object -Last 3
     if ($LASTEXITCODE -ne 0) { Fail "单元测试未通过，已中止发版" }
     Ok "测试通过"

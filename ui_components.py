@@ -4,10 +4,11 @@ import os
 
 from PyQt6.QtWidgets import (QPushButton, QLabel, QSlider, QGroupBox,
                              QCheckBox, QComboBox, QFrame, QMessageBox,
-                             QTableWidgetItem,
+                             QTableWidgetItem, QApplication,
                              QVBoxLayout, QHBoxLayout, QSizePolicy, QWidget)
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
+from PyQt6.QtCore import (QEvent, QObject, QPointF, QRectF, Qt, QTimer,
+                          pyqtSignal, QMimeData)
+from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap, QDrag
 
 
 def confirm_action(parent, title, text):
@@ -504,6 +505,70 @@ def style_combo_popups(widget):
         except Exception:
             pass
     return len(combos)
+
+
+MODULE_TAB_MIME = 'application/x-aurascope-module-tab'
+
+
+class DraggableModuleTab(QPushButton):
+    """AppHeader 的模块导航按钮：按住拖到另一个导航按钮上即换位。
+
+    位移超过系统拖动阈值才起 QDrag，普通点击不受影响；起拖前 setDown(False)，
+    避免拖完按钮停在按下态。拖放结束后由目标按钮 drop_received 上抛源按钮，
+    顺序怎么调由主窗口决定（它持有 module_buttons 列表）。
+    """
+
+    drop_received = pyqtSignal(object)   # 参数：被拖过来的源按钮
+
+    def __init__(self, text, tab_key, parent=None):
+        super().__init__(text, parent)
+        self.tab_key = tab_key
+        self.setAcceptDrops(True)
+        self._press_pos = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._press_pos is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            moved = event.position().toPoint() - self._press_pos
+            if moved.manhattanLength() >= QApplication.startDragDistance():
+                press_pos = self._press_pos
+                self._press_pos = None
+                self.setDown(False)
+                drag = QDrag(self)
+                mime = QMimeData()
+                mime.setData(MODULE_TAB_MIME, self.tab_key.encode('utf-8'))
+                drag.setMimeData(mime)
+                drag.setPixmap(self.grab())
+                drag.setHotSpot(press_pos)
+                drag.exec(Qt.DropAction.MoveAction)
+                return
+        super().mouseMoveEvent(event)
+
+    def dragEnterEvent(self, event):
+        if event.source() is not self and event.mimeData().hasFormat(MODULE_TAB_MIME):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        self.dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        source = event.source()
+        if isinstance(source, DraggableModuleTab) and source is not self:
+            self.drop_received.emit(source)
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
 
 class WindowControlButton(QPushButton):

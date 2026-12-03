@@ -82,7 +82,5 @@ def main():
     # 等窗口画出第一帧再撤启动图，避免白屏闪烁
     QTimer.singleShot(0, _close_splash)
     return app.exec()
-
-
 if __name__ == '__main__':
     sys.exit(main())
