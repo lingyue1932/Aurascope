@@ -91,12 +91,19 @@ Ok "app_version.py / version_info.txt 已更新"
 # ---------- 2. 回归测试 ----------
 if (-not $SkipTests) {
     Step "运行单元测试"
+    # Python 写到 stderr 的 Qt 字体警告会被 PowerShell 5.1 当成 NativeCommandError
+    # 终止脚本；全部流重定向到日志文件，只看退出码
+    $testLog = Join-Path $env:TEMP 'aurascope_release_tests.log'
     $env:PYTHONIOENCODING = 'utf-8'
     $env:QT_QPA_PLATFORM = 'offscreen'
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     & (Join-Path $root 'venv\Scripts\python.exe') -B -m unittest `
-        test_area_tab test_teach_batch_logic test_update_check test_updater test_shear test_flatness 2>&1 |
-        Select-Object -Last 3
-    if ($LASTEXITCODE -ne 0) { Fail "单元测试未通过，已中止发版" }
+        test_area_tab test_teach_batch_logic test_update_check test_updater test_shear test_flatness *> $testLog
+    $testExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    Get-Content $testLog -Encoding UTF8 -Tail 3 | ForEach-Object { Write-Host "  $_" }
+    if ($testExit -ne 0) { Fail "单元测试未通过，已中止发版（详见 $testLog）" }
     Ok "测试通过"
 }
 
