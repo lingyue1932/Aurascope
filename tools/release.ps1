@@ -21,7 +21,10 @@ param(
     [string]$Token = $env:GITEE_TOKEN
 )
 
-$ErrorActionPreference = 'Stop'
+# 不能用 Stop：PowerShell 5.1 会把 native 命令（python / pyinstaller / git）写到
+# stderr 的正常输出当成 NativeCommandError 直接终止脚本。各关键步骤靠显式的
+# Test-Path / $LASTEXITCODE / try-catch 判定成败。
+$ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
@@ -109,7 +112,7 @@ if (-not $SkipTests) {
 
 # ---------- 3. 打包与压缩 ----------
 Step "PyInstaller 打包"
-& (Join-Path $root 'venv\Scripts\pyinstaller.exe') --clean --noconfirm AurascopeV6.spec |
+& (Join-Path $root 'venv\Scripts\pyinstaller.exe') --clean --noconfirm AurascopeV6.spec 2>&1 |
     Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "打包失败（先看 build 日志，常见原因是 exe 还在运行）" }
 $exe = Get-Item 'dist\Aurascope\Aurascope.exe'
@@ -121,7 +124,7 @@ Ok "产物版本 $Version"
 Step "压缩发布包"
 if (Test-Path $zipPath) { [System.IO.File]::Delete($zipPath) }
 Push-Location 'dist'
-& $sevenZip a -tzip -mx=7 -xr!recipes $zipName 'Aurascope' | Out-Null
+& $sevenZip a -tzip -mx=7 -xr!recipes $zipName 'Aurascope' 2>&1 | Out-Null
 Pop-Location
 if (-not (Test-Path $zipPath)) { Fail "压缩失败" }
 $size = (Get-Item $zipPath).Length
@@ -150,15 +153,15 @@ if ($SkipPush) {
 
 # ---------- 5. 提交并推送代码 ----------
 Step "提交并推送源码"
-& git add -- app_version.py version_info.txt CHANGELOG.md release/latest.json
-& git commit -m "发布 $Version" -m $notes
+& git add -- app_version.py version_info.txt CHANGELOG.md release/latest.json 2>&1 | Out-Null
+& git commit -q -m "发布 $Version" -m $notes 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host "（没有新改动可提交，继续）" -ForegroundColor Yellow }
-& git tag $tag
-& git push origin main; if ($LASTEXITCODE -ne 0) { Fail "推送 origin/main 失败" }
-& git push origin $tag;  if ($LASTEXITCODE -ne 0) { Fail "推送 origin tag 失败" }
+& git tag $tag 2>&1 | Out-Null
+& git push origin main 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { Fail "推送 origin/main 失败" }
+& git push origin $tag 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { Fail "推送 origin tag 失败" }
 $env:GIT_TERMINAL_PROMPT = '0'
-& git push gitee main;   if ($LASTEXITCODE -ne 0) { Fail "推送 gitee/main 失败（凭据失效？）" }
-& git push gitee $tag
+& git push gitee main 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { Fail "推送 gitee/main 失败（凭据失效？）" }
+& git push gitee $tag 2>&1 | Out-Null
 Ok "GitHub + Gitee 已同步"
 
 # ---------- 6. 建发行版并上传附件 ----------
@@ -180,9 +183,11 @@ Ok "发行版 id=$($release.id)"
 
 Step "上传附件（约 $sizeMB MB，可能要 1~2 分钟）"
 $upload = & curl.exe -s -S -X POST "$apiBase/releases/$($release.id)/attach_files" `
-    -F "access_token=$Token" -F "file=@$zipPath" -w "`nHTTP=%{http_code}"
-if ($upload -notmatch 'browser_download_url') { Fail "上传失败：$upload" }
-$httpCode = ([regex]::Match($upload, 'HTTP=(\d+)')).Groups[1].Value
+    -F "access_token=$Token" -F "file=@$zipPath" -w "`nHTTP=%{http_code}" 2>&1
+# curl 输出是多行数组，数组 -match 是过滤不是判断，必须先拼成一个字符串
+$uploadText = "$upload"
+if ($uploadText -notmatch 'browser_download_url') { Fail "上传失败：$uploadText" }
+$httpCode = ([regex]::Match($uploadText, 'HTTP=(\d+)')).Groups[1].Value
 if ($httpCode -ne '201') { Fail "上传返回 HTTP $httpCode" }
 Ok "附件已上传"
 

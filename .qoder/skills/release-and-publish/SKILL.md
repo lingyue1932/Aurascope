@@ -70,3 +70,6 @@ Invoke-WebRequest 'https://gitee.com/lingyue001/aurascope-repo/releases/download
 - 客户端读的是发布仓**根目录**的 `latest.json`（`update_check.FEED_URL`），源码仓的 `release/latest.json` 只是底稿，两边都要更新。
 - 发行版标签若漏写 `v` 前缀，`latest.json` 里的 url 会 404，客户端更新会失败。
 - Gitee 发行版单附件上限 100MB，当前 zip 约 91.4MB，余量有限。
+- **脚本只 `git add` 4 个发版文件**（版本号、CHANGELOG、latest.json），新功能代码必须在跑脚本前先单独提交，否则 tag 里没有新功能。
+- **PowerShell 5.1 的两个坑**（6.4.0 发版时各踩一次）：① `$ErrorActionPreference='Stop'` 下，native 命令（python / pyinstaller / git）写到 stderr 的正常输出会被当成终止错误——脚本已改为 `Continue` + 关键步骤显式判退出码；② 对多行输出数组做 `-match` / `-notmatch` 是**过滤**不是布尔判断，`if ($arr -notmatch 'x')` 会误判——必须先 `"$arr"` 拼成字符串再匹配。
+- 脚本中途 Fail 时前面已完成的步骤不会回滚（源码可能已推送、发行版可能已建），重跑前先看 Git log / Gitee 发行版状态，别重复建发行版。
