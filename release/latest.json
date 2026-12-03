@@ -1,7 +1,7 @@
 {
-  "version": "6.3.12",
-  "url": "https://gitee.com/lingyue001/aurascope-repo/releases/download/v6.3.12/Aurascope-6.3.12.zip",
-  "page": "https://gitee.com/lingyue001/aurascope-repo/releases/tag/v6.3.12",
-  "notes": "窗口支持鼠标拖拽边缘缩放；下拉框箭头改为自绘、弹层去掉蓝边与多余灰条并改为无边框透明窗口；剪切力页支持圆形直径与直接输入面积",
-  "size": 95825146
+    "version":  "6.4.0",
+    "url":  "https://gitee.com/lingyue001/aurascope-repo/releases/download/v6.4.0/Aurascope-6.4.0.zip",
+    "page":  "https://gitee.com/lingyue001/aurascope-repo/releases/tag/v6.4.0",
+    "notes":  "新增「平面度计算」Tab：输入 MEMS 四角高度 Z1~Z4（μm）与外形长、宽（mm），输出斜角长度、高度差与平面度（°），与 Excel 测算表公式一致；平面度页支持多行记录（添加后保留长宽、只清 Z 值）、合格上限判定着色、复制选中、CSV 导出与一键清零；平面度页新增撤回（Ctrl+Z）、回车添加记录、记录与上限自动保存（重开恢复）、JSON 另存为 / 打开；顶部模块导航条支持拖动调整顺序（按住拖到另一个标签上释放），顺序自动记忆",
+    "size":  95847729
 }
