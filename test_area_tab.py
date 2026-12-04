@@ -312,7 +312,7 @@ from unittest.mock import patch
 
 import cv2
 import tifffile
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QAbstractItemView
@@ -1681,7 +1681,7 @@ class AreaUITests(unittest.TestCase):
             window = self._new_window()
             buttons = {b.text(): b for b in window.module_buttons}
             # 把末尾的「图像拼接」拖到「ROI」上 → 跑到最前
-            buttons['ROI'].drop_received.emit(buttons['图像拼接'])
+            buttons['ROI'].drop_received.emit(buttons['图像拼接'], 'left')
             self.assertEqual(self._button_names(window)[:2], ['图像拼接', 'ROI'])
             self.assertEqual(len(window.module_buttons), window.tab_widget.count())
             # 点击映射仍正确：点「图像拼接」切到拼接页，高亮也在拼接按钮上
@@ -1690,11 +1690,11 @@ class AreaUITests(unittest.TestCase):
             self.assertTrue(buttons['图像拼接'].isChecked())
             self.assertFalse(buttons['ROI'].isChecked())
             # 再把「图像拼接」往右拖到「空洞分析」上 → 落在空洞分析左边
-            buttons['空洞分析'].drop_received.emit(buttons['图像拼接'])
+            buttons['空洞分析'].drop_received.emit(buttons['图像拼接'], 'left')
             self.assertEqual(self._button_names(window)[:3],
                              ['ROI', '图像拼接', '空洞分析'])
             # 把「示教/批量」拖到「ROI」上 → 插到 ROI 原位置
-            buttons['ROI'].drop_received.emit(buttons['示教/批量'])
+            buttons['ROI'].drop_received.emit(buttons['示教/批量'], 'left')
             self.assertEqual(self._button_names(window),
                              ['示教/批量', 'ROI', '图像拼接', '空洞分析', '剪切力计算',
                               '平面度计算', '物料计数'])
@@ -1705,7 +1705,7 @@ class AreaUITests(unittest.TestCase):
         with self._module_env():
             window = self._new_window()
             buttons = {b.text(): b for b in window.module_buttons}
-            buttons['ROI'].drop_received.emit(buttons['平面度计算'])
+            buttons['ROI'].drop_received.emit(buttons['平面度计算'], 'left')
             expected = self._button_names(window)
             self.assertEqual(expected[0], '平面度计算')
             # 第二个窗口读同一份 ini，顺序一致
@@ -1728,10 +1728,168 @@ class AreaUITests(unittest.TestCase):
         with self._module_env():
             window = self._new_window()
             buttons = {b.text(): b for b in window.module_buttons}
-            buttons['ROI'].drop_received.emit(buttons['图像拼接'])
+            buttons['ROI'].drop_received.emit(buttons['图像拼接'], 'left')
             window.tab_widget.setCurrentWidget(window.flatness_tab)
             self.assertTrue(buttons['平面度计算'].isChecked())
             self.assertFalse(buttons['图像拼接'].isChecked())
+
+    # ---- 落点方向 ----
+
+    def test_drop_on_right_half_inserts_after_target(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = {b.text(): b for b in window.module_buttons}
+            # 默认顺序 ROI, 空洞分析, 示教/批量...；把 ROI 拖到空洞分析右半 → 落到其后
+            buttons['空洞分析'].drop_received.emit(buttons['ROI'], 'right')
+            self.assertEqual(self._button_names(window)[:3],
+                             ['空洞分析', 'ROI', '示教/批量'])
+            buttons['ROI'].click()
+            self.assertIs(window.tab_widget.currentWidget(), window.area_tab)
+
+    # ---- 选中胶囊 ----
+
+    def test_selected_chip_matches_current_button_geometry(self):
+        with self._module_env():
+            window = self._new_window()
+            window.tab_widget.setCurrentWidget(window.shear_tab)
+            self.app.processEvents()
+            checked = [b for b in window.module_buttons if b.isChecked()]
+            self.assertEqual(len(checked), 1)
+            self.assertEqual(window.module_bar.chip_rect(),
+                             QRectF(checked[0].geometry()))
+
+    def test_chip_follows_current_button_after_reorder(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = {b.text(): b for b in window.module_buttons}
+            buttons['ROI'].drop_received.emit(buttons['图像拼接'], 'left')
+            window.tab_widget.setCurrentWidget(window.stitching_tab)
+            self.app.processEvents()
+            self.assertEqual(window.module_bar.chip_rect(),
+                             QRectF(buttons['图像拼接'].geometry()))
+
+    def test_chip_snaps_immediately_when_animations_disabled(self):
+        # offscreen 下不做动画，胶囊必须立即到位，测试才能断言最终几何
+        with self._module_env():
+            window = self._new_window()
+            bar = window.module_bar
+            target = window.module_buttons[3]
+            bar.set_current(target, animate=True)
+            self.assertEqual(bar.chip_rect(), QRectF(target.geometry()))
+
+    def test_chip_animation_interpolates_between_buttons(self):
+        # 离屏下 set_current(animate=True) 直接到位，滑动链路测不到；
+        # 这里直接驱动动画对象验证插值本身——真实桌面才会走到，
+        # 漏测的话 valueChanged 传回的值转 QRectF 失败要到运行时才崩。
+        with self._module_env():
+            window = self._new_window()
+            self._focus_window(window)   # 未 show 时按钮几何全是 0，插值区间会退化成零
+            bar = window.module_bar
+            first, last = window.module_buttons[0], window.module_buttons[-1]
+            start, end = QRectF(first.geometry()), QRectF(last.geometry())
+            self.assertLess(start.left(), end.left())
+            bar.set_current(last)
+            bar._anim.setStartValue(start)
+            bar._anim.setEndValue(end)
+            bar._anim.start()
+            bar._anim.setCurrentTime(bar._anim.duration() // 2)
+            mid = bar.chip_rect()          # 动画进行中 → 返回插值矩形
+            self.assertGreater(mid.left(), start.left())
+            self.assertLess(mid.left(), end.left())
+            bar._anim.stop()
+            self.assertEqual(bar.chip_rect(), QRectF(last.geometry()))
+
+    # ---- 键盘导航 ----
+
+    def _focus_window(self, window):
+        window.show()
+        window.activateWindow()
+        self.app.processEvents()
+
+    @staticmethod
+    def _current_key(window):
+        tabs = window.tab_widget
+        return tabs.tabText(tabs.currentIndex()).strip()
+
+    def test_arrow_keys_move_between_modules_in_button_order(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = window.module_buttons
+            self._focus_window(window)
+            buttons[0].setFocus()
+            QTest.keyClick(buttons[0], Qt.Key.Key_Right)
+            self.app.processEvents()
+            self.assertEqual(self._current_key(window), buttons[1].tab_key)
+            QTest.keyClick(buttons[1], Qt.Key.Key_End)
+            self.app.processEvents()
+            self.assertEqual(self._current_key(window), buttons[-1].tab_key)
+            QTest.keyClick(buttons[-1], Qt.Key.Key_Home)
+            self.app.processEvents()
+            self.assertEqual(self._current_key(window), buttons[0].tab_key)
+            # 已在最左：再按左键停在原地（不循环，循环交给 Ctrl+Tab）
+            QTest.keyClick(buttons[0], Qt.Key.Key_Left)
+            self.app.processEvents()
+            self.assertEqual(self._current_key(window), buttons[0].tab_key)
+
+    def test_arrow_keys_follow_user_order_after_reorder(self):
+        with self._module_env():
+            window = self._new_window()
+            buttons = {b.text(): b for b in window.module_buttons}
+            buttons['ROI'].drop_received.emit(buttons['图像拼接'], 'left')
+            order = window.module_buttons
+            self._focus_window(window)
+            order[0].setFocus()
+            QTest.keyClick(order[0], Qt.Key.Key_Right)
+            self.app.processEvents()
+            self.assertEqual(self._current_key(window), order[1].tab_key)
+
+    def test_cycle_module_wraps_around_button_order(self):
+        with self._module_env():
+            window = self._new_window()
+            window.tab_widget.setCurrentWidget(window.area_tab)
+            window._cycle_module(1)
+            self.assertEqual(self._current_key(window),
+                             window.module_buttons[1].tab_key)
+            window.tab_widget.setCurrentWidget(window.stitching_tab)
+            window._cycle_module(1)
+            self.assertEqual(self._current_key(window),
+                             window.module_buttons[0].tab_key)
+
+    # ---- 焦点环 ----
+
+    def test_keyboard_focus_sets_kb_focus_but_mouse_click_does_not(self):
+        with self._module_env():
+            window = self._new_window()
+            self._focus_window(window)
+            first, second = window.module_buttons[0], window.module_buttons[1]
+            first.setFocus()
+            self.app.processEvents()
+            self.assertTrue(first.property('kb_focus'))
+            QTest.mouseClick(second, Qt.MouseButton.LeftButton)
+            self.app.processEvents()
+            self.assertFalse(second.property('kb_focus'))
+
+    # ---- 布局与样式 ----
+
+    def test_module_bar_is_floating_rounded_bar(self):
+        with self._module_env():
+            window = self._new_window()
+            bar = window.module_bar
+            self.assertEqual(bar.objectName(), 'AppHeader')
+            self.assertEqual(bar.height(), 44)
+            margins = bar.parentWidget().layout().contentsMargins()
+            self.assertEqual((margins.left(), margins.top(),
+                              margins.right(), margins.bottom()), (16, 8, 16, 8))
+
+    def test_module_tab_qss_has_no_legacy_underline(self):
+        # 追加式写法会让旧 :checked 的 border-bottom 与自绘胶囊叠成两条线
+        import re
+        from styles import STYLESHEET
+        self.assertNotIn('QTabBar::tab', STYLESHEET)
+        block = re.search(r'QPushButton#ModuleTab:checked\s*\{(.*?)\}',
+                          STYLESHEET, re.S)
+        self.assertIsNotNone(block, '缺少 #ModuleTab:checked 规则')
+        self.assertIn('border: none', block.group(1))
 
 
 if __name__ == '__main__':

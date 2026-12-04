@@ -32,6 +32,9 @@ _C = {
     'accent': '#2563EB', 'accent_h': '#1D4ED8', 'accent_a': '#1E40AF',
     'accent_tint': 'rgba(37, 99, 235, 0.10)',
     'accent_tint2': 'rgba(37, 99, 235, 0.18)',
+    # 中性墨色：导航项的悬停/按下/拖动落点。蓝 = 选中、灰 = 悬停，语义不撞色
+    'ink_tint': 'rgba(27, 35, 51, 0.06)',
+    'ink_tint2': 'rgba(27, 35, 51, 0.10)',
     'success': '#16A34A', 'success_h': '#15803D', 'success_a': '#166534',
     'danger': '#DC2626', 'danger_h': '#B91C1C',
     'warning': '#B45309',
@@ -62,25 +65,9 @@ QToolTip {{
 }}
 
 /* ══════════════════════════ 顶部标签页 ══════════════════════════ */
+/* tabBar 已被 main_window 隐藏（模块导航走 #ModuleTab），因此整段 tab 伪元素规则
+   是死代码，已删除；pane 仍可见，保留其透明无边框。 */
 QTabWidget::pane {{ border: none; background: transparent; }}
-QTabBar {{ background: transparent; }}
-QTabBar::tab {{
-    padding: 10px 20px;
-    margin-right: 4px;
-    font-size: 14px;
-    font-weight: 600;
-    min-width: 104px;
-    color: {c['text2']};
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-}}
-QTabBar::tab:hover:!selected {{ color: {c['accent']}; }}
-QTabBar::tab:selected {{
-    color: {c['accent']};
-    border-bottom: 2px solid {c['accent']};
-}}
-QTabBar::tab:disabled {{ color: {c['text3']}; }}
 
 /* ══════════════════════════ 顶部菜单栏（系统细条） ══════════════════════════ */
 QMenuBar {{
@@ -117,10 +104,14 @@ QPushButton#WinBtnClose {{ background: transparent; border: none; border-radius:
 QPushButton#WinBtnClose:hover {{ background: {c['danger']}; }}
 QPushButton#WinBtnClose:pressed {{ background: #B91C1C; }}
 
-/* ══════════════════════════ 应用页头（品牌 + 模块导航） ══════════════════════════ */
+/* ══════════════════════════ 应用页头（圆角浮动模块导航条） ══════════════════════════ */
+/* 选中胶囊由 ModuleTabBar.paintEvent 自绘（QSS 做不到滑动），按钮本身保持透明底；
+   因此 :checked 必须显式 border: none —— 伪类优先级高于基础规则，
+   留着旧的 border-bottom 会和自绘胶囊叠出两条线。 */
 QFrame#AppHeader {{
     background: {c['surface']};
-    border-bottom: 1px solid {c['border']};
+    border: 1px solid {c['border']};
+    border-radius: 12px;
 }}
 QLabel#AppName {{
     font-size: 16px; font-weight: 700; color: {c['text']};
@@ -130,18 +121,28 @@ QLabel#AppVersion {{
 }}
 QPushButton#ModuleTab {{
     background: transparent; color: {c['text2']};
-    border: none; border-bottom: 2px solid transparent;
-    padding: 0 12px; min-height: 54px;
-    font-size: 14px; font-weight: 600;
+    border: none; border-radius: 6px;
+    padding: 0 12px; min-height: 32px;
+    font-size: 14px; font-weight: 500;
 }}
 QPushButton#ModuleTab:hover {{
-    background: {c['accent_tint']}; color: {c['accent']};
+    background: {c['ink_tint']}; color: {c['text']};
 }}
-QPushButton#ModuleTab:pressed {{ background: {c['accent_tint2']}; }}
+QPushButton#ModuleTab:pressed {{ background: {c['ink_tint2']}; }}
 QPushButton#ModuleTab:checked {{
-    color: {c['accent']}; border-bottom: 2px solid {c['accent']};
+    background: transparent; color: {c['accent_a']};
+    border: none; font-weight: 600;
 }}
 QPushButton#ModuleTab:focus {{ outline: none; }}
+/* 键盘焦点环：Qt QSS 没有 :focus-visible，由 focusInEvent 按 reason 设 kb_focus */
+QPushButton#ModuleTab[kb_focus="true"] {{
+    border: 2px solid {c['accent']}; padding: 0 10px;
+}}
+/* 拖动排序：落点底色用中性墨色，与选中胶囊的浅蓝区分开 */
+QPushButton#ModuleTab[drop_target="true"] {{ background: {c['ink_tint2']}; }}
+QPushButton#ModuleTab[drop_side="left"] {{ border-left: 2px solid {c['accent']}; }}
+QPushButton#ModuleTab[drop_side="right"] {{ border-right: 2px solid {c['accent']}; }}
+QPushButton#ModuleTab[dragging="true"] {{ color: {c['text3']}; }}
 
 /* ══════════════════════════ 卡片 / 面板 ══════════════════════════ */
 QFrame#SidebarCard {{

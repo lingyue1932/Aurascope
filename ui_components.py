@@ -7,7 +7,8 @@ from PyQt6.QtWidgets import (QPushButton, QLabel, QSlider, QGroupBox,
                              QTableWidgetItem, QApplication,
                              QVBoxLayout, QHBoxLayout, QSizePolicy, QWidget)
 from PyQt6.QtCore import (QEvent, QObject, QPointF, QRectF, Qt, QTimer,
-                          pyqtSignal, QMimeData)
+                          pyqtSignal, QMimeData, QAbstractAnimation,
+                          QEasingCurve, QVariantAnimation)
 from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap, QDrag
 
 
@@ -509,22 +510,68 @@ def style_combo_popups(widget):
 
 MODULE_TAB_MIME = 'application/x-aurascope-module-tab'
 
+# 方向键 / Home / End 直接在导航按钮上切模块；顺序由主窗口的 module_buttons 决定
+_NAV_KEYS = (Qt.Key.Key_Left, Qt.Key.Key_Right,
+             Qt.Key.Key_Home, Qt.Key.Key_End)
+
 
 class DraggableModuleTab(QPushButton):
     """AppHeader 的模块导航按钮：按住拖到另一个导航按钮上即换位。
 
     位移超过系统拖动阈值才起 QDrag，普通点击不受影响；起拖前 setDown(False)，
-    避免拖完按钮停在按下态。拖放结束后由目标按钮 drop_received 上抛源按钮，
-    顺序怎么调由主窗口决定（它持有 module_buttons 列表）。
+    避免拖完按钮停在按下态。拖放结束后由目标按钮 drop_received 上抛
+    「源按钮 + 落点左右半」，顺序怎么调由主窗口决定（它持有 module_buttons 列表）。
+
+    状态全部走动态属性（Qt QSS 没有 :focus-visible，也没有拖放伪类）：
+    kb_focus / drop_target / drop_side / dragging，改完必须 unpolish+polish 才生效。
     """
 
-    drop_received = pyqtSignal(object)   # 参数：被拖过来的源按钮
+    drop_received = pyqtSignal(object, str)   # (被拖过来的源按钮, 'left' | 'right')
+    nav_key_pressed = pyqtSignal(object)      # 参数：Qt.Key
 
     def __init__(self, text, tab_key, parent=None):
         super().__init__(text, parent)
         self.tab_key = tab_key
         self.setAcceptDrops(True)
         self._press_pos = None
+        self.setProperty('kb_focus', False)
+        self.setProperty('drop_target', False)
+        self.setProperty('drop_side', '')
+        self.setProperty('dragging', False)
+
+    # ---- 状态属性 ----
+
+    def _restyle(self):
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+
+    def _set_prop(self, name, value):
+        if self.property(name) == value:
+            return
+        self.setProperty(name, value)
+        self._restyle()
+
+    def focusInEvent(self, event):
+        # 鼠标点出来的焦点不画焦点环（相当于 :focus-visible）
+        self._set_prop('kb_focus',
+                       event.reason() != Qt.FocusReason.MouseFocusReason)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._set_prop('kb_focus', False)
+        super().focusOutEvent(event)
+
+    # ---- 键盘导航 ----
+
+    def keyPressEvent(self, event):
+        if event.key() in _NAV_KEYS:
+            self.nav_key_pressed.emit(event.key())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    # ---- 拖动排序 ----
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -543,18 +590,45 @@ class DraggableModuleTab(QPushButton):
                 press_pos = self._press_pos
                 self._press_pos = None
                 self.setDown(False)
+                self._set_prop('dragging', True)
                 drag = QDrag(self)
                 mime = QMimeData()
                 mime.setData(MODULE_TAB_MIME, self.tab_key.encode('utf-8'))
                 drag.setMimeData(mime)
                 drag.setPixmap(self.grab())
                 drag.setHotSpot(press_pos)
-                drag.exec(Qt.DropAction.MoveAction)
+                try:
+                    drag.exec(Qt.DropAction.MoveAction)
+                finally:
+                    self._set_prop('dragging', False)
                 return
         super().mouseMoveEvent(event)
 
+    def _accepts(self, event):
+        return (event.source() is not self
+                and event.mimeData().hasFormat(MODULE_TAB_MIME))
+
+    def _side_for(self, event):
+        return 'left' if event.position().x() < self.width() / 2 else 'right'
+
+    def _show_drop_state(self, event):
+        side = self._side_for(event)
+        if self.property('drop_target') and self.property('drop_side') == side:
+            return
+        self.setProperty('drop_target', True)
+        self.setProperty('drop_side', side)
+        self._restyle()
+
+    def _clear_drop_state(self):
+        if not self.property('drop_target') and not self.property('drop_side'):
+            return
+        self.setProperty('drop_target', False)
+        self.setProperty('drop_side', '')
+        self._restyle()
+
     def dragEnterEvent(self, event):
-        if event.source() is not self and event.mimeData().hasFormat(MODULE_TAB_MIME):
+        if self._accepts(event):
+            self._show_drop_state(event)
             event.acceptProposedAction()
         else:
             event.ignore()
@@ -562,13 +636,110 @@ class DraggableModuleTab(QPushButton):
     def dragMoveEvent(self, event):
         self.dragEnterEvent(event)
 
+    def dragLeaveEvent(self, event):
+        self._clear_drop_state()
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event):
         source = event.source()
+        side = self._side_for(event)
+        self._clear_drop_state()
         if isinstance(source, DraggableModuleTab) and source is not self:
-            self.drop_received.emit(source)
+            self.drop_received.emit(source, side)
             event.acceptProposedAction()
         else:
             event.ignore()
+
+
+class ModuleTabBar(QFrame):
+    """圆角浮动导航栏容器：自绘选中胶囊，并在项之间滑动。
+
+    QSS 只能画静态下划线，画不出滑动；按钮自绘又跨不了项，
+    所以胶囊由容器在 paintEvent 里画（按钮保持透明底），位置用
+    QVariantAnimation 插值。离屏 / 控件不可见时直接到位，不跑动画
+    （看不到的动画没意义，也让测试能直接断言最终几何）。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('AppHeader')
+        self.setFixedHeight(44)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(2)
+        self._chip_button = None
+        self._chip_rect = QRectF()
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(200)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_chip_value)
+
+    # ---- 胶囊几何 ----
+
+    def chip_rect(self):
+        """当前绘制中的选中胶囊矩形（容器坐标系）。"""
+        if self._chip_button is None:
+            return QRectF()
+        if self._anim.state() != QAbstractAnimation.State.Running:
+            self._chip_rect = QRectF(self._chip_button.geometry())
+        return QRectF(self._chip_rect)
+
+    def set_current(self, button, animate=False):
+        """把选中胶囊移到 button；animate=True 且能跑动画时滑动过去。"""
+        self._chip_button = button
+        self._anim.stop()
+        if button is None:
+            self._chip_rect = QRectF()
+            self.update()
+            return
+        target = QRectF(button.geometry())
+        if animate and self._can_animate():
+            self._anim.setStartValue(QRectF(self._chip_rect))
+            self._anim.setEndValue(target)
+            self._anim.start()
+        else:
+            self._chip_rect = target
+            self.update()
+
+    def sync_chip(self):
+        """按钮换位 / 容器尺寸变化后，把胶囊拉回当前按钮上。"""
+        self._anim.stop()
+        if self._chip_button is not None:
+            self._chip_rect = QRectF(self._chip_button.geometry())
+        self.update()
+
+    def _can_animate(self):
+        if os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
+            return False
+        if QApplication.platformName() == 'offscreen':
+            return False
+        return self.isVisible()
+
+    def _on_chip_value(self, value):
+        self._chip_rect = QRectF(value)
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sync_chip()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.sync_chip()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        rect = self.chip_rect()
+        if rect.isEmpty():
+            return
+        from styles import _C
+        color = QColor(_C['accent'])
+        color.setAlphaF(0.18)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawRoundedRect(rect, 6, 6)
 
 
 class WindowControlButton(QPushButton):

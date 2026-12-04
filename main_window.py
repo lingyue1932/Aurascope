@@ -41,7 +41,7 @@ from ui_components import (align_right, create_primary_button,
                            create_info_label, create_success_label,
                            create_slider_with_label, create_checkbox,
                            create_groupbox, CollapsibleSection, TitleBar,
-                           DraggableModuleTab)
+                           DraggableModuleTab, ModuleTabBar)
 # 距离测量已并入 ROI Tab，原独立 Tab 暂停挂载。
 # from measure_tab import MeasureTab
 from shear_tab import ShearTab
@@ -221,13 +221,16 @@ class MainWindow(QMainWindow):
 
         按钮可按住拖到另一个按钮上换位，顺序存 ui/module_order。
         点击与高亮都按 tab_key（Tab 名）匹配，不依赖按钮序号。
+        圆角浮动栏外面套一层带边距的容器，否则圆角会被窗口边缘切掉。
         """
-        header = QFrame()
-        header.setObjectName('AppHeader')
-        header.setFixedHeight(56)
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(16, 0, 16, 0)
-        layout.setSpacing(8)
+        wrapper = QWidget()
+        outer = QVBoxLayout(wrapper)
+        outer.setContentsMargins(16, 8, 16, 8)
+        outer.setSpacing(0)
+        bar = ModuleTabBar()
+        outer.addWidget(bar)
+        self.module_bar = bar
+        layout = bar.layout()
         self.module_layout = layout
 
         self.module_group = QButtonGroup(self)
@@ -243,13 +246,20 @@ class MainWindow(QMainWindow):
             button.setToolTip(f'{key}（按住可拖动调整顺序）')
             button.clicked.connect(lambda _=False, k=key: self._activate_module(k))
             button.drop_received.connect(self._reorder_module_tab)
+            button.nav_key_pressed.connect(self._navigate_module)
             self.module_group.addButton(button)
             self.module_buttons.append(button)
             layout.addWidget(button)
         layout.addStretch()
         self.tab_widget.currentChanged.connect(self._sync_module_tabs)
         self._sync_module_tabs(self.tab_widget.currentIndex())
-        return header
+
+        # Ctrl+Tab / Ctrl+Shift+Tab 按按钮顺序循环切模块
+        QShortcut(QKeySequence('Ctrl+Tab'), self).activated.connect(
+            lambda: self._cycle_module(1))
+        QShortcut(QKeySequence('Ctrl+Shift+Tab'), self).activated.connect(
+            lambda: self._cycle_module(-1))
+        return wrapper
 
     def _activate_module(self, key):
         for i in range(self.tab_widget.count()):
@@ -259,18 +269,68 @@ class MainWindow(QMainWindow):
 
     def _sync_module_tabs(self, index):
         key = self.tab_widget.tabText(index).strip() if index >= 0 else ''
+        current = None
         for button in getattr(self, 'module_buttons', []):
-            button.setChecked(button.tab_key == key)
+            checked = button.tab_key == key
+            button.setChecked(checked)
+            if checked:
+                current = button
+        bar = getattr(self, 'module_bar', None)
+        if bar is not None:
+            bar.set_current(current, animate=True)
 
-    def _reorder_module_tab(self, source):
-        """目标按钮（sender）收到拖放：把源按钮插到目标当前位置。"""
+    def _current_module_button(self):
+        key = self.tab_widget.tabText(self.tab_widget.currentIndex()).strip()
+        for button in self.module_buttons:
+            if button.tab_key == key:
+                return button
+        return None
+
+    def _navigate_module(self, key):
+        """方向键 / Home / End：以**获得焦点的按钮**为锚点，按用户拖动后的
+        按钮顺序切模块，到头就停（循环交给 Ctrl+Tab）。"""
+        buttons = self.module_buttons
+        if not buttons:
+            return
+        anchor = self.sender()
+        if anchor not in buttons:
+            anchor = self._current_module_button()
+        index = buttons.index(anchor) if anchor in buttons else 0
+        if key == Qt.Key.Key_Right:
+            index = min(index + 1, len(buttons) - 1)
+        elif key == Qt.Key.Key_Left:
+            index = max(index - 1, 0)
+        elif key == Qt.Key.Key_Home:
+            index = 0
+        elif key == Qt.Key.Key_End:
+            index = len(buttons) - 1
+        else:
+            return
+        target = buttons[index]
+        self._activate_module(target.tab_key)
+        target.setFocus()
+
+    def _cycle_module(self, step):
+        """Ctrl+Tab / Ctrl+Shift+Tab：按按钮顺序循环切模块（到头回绕）。"""
+        buttons = self.module_buttons
+        if not buttons:
+            return
+        current = self._current_module_button()
+        index = buttons.index(current) if current in buttons else 0
+        self._activate_module(buttons[(index + step) % len(buttons)].tab_key)
+
+    def _reorder_module_tab(self, source, side='left'):
+        """目标按钮（sender）收到拖放：按落点左右半把源按钮插到目标前/后。"""
         target = self.sender()
         if target is None or source is target:
             return
         if source not in self.module_buttons or target not in self.module_buttons:
             return
         self.module_buttons.remove(source)
-        self.module_buttons.insert(self.module_buttons.index(target), source)
+        index = self.module_buttons.index(target)
+        if side == 'right':
+            index += 1
+        self.module_buttons.insert(index, source)
         self._relayout_module_buttons()
         self._save_module_order()
 
@@ -281,6 +341,7 @@ class MainWindow(QMainWindow):
         for button in self.module_buttons:
             layout.addWidget(button)
         layout.addStretch()
+        self.module_bar.sync_chip()
 
     def _apply_module_order(self, order):
         """按保存的顺序重排按钮；与当前 Tab 集合对不上则保持默认。"""
