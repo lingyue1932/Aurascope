@@ -1,7 +1,7 @@
 {
-    "version":  "6.4.0",
-    "url":  "https://gitee.com/lingyue001/aurascope-repo/releases/download/v6.4.0/Aurascope-6.4.0.zip",
-    "page":  "https://gitee.com/lingyue001/aurascope-repo/releases/tag/v6.4.0",
-    "notes":  "新增「平面度计算」Tab：输入 MEMS 四角高度 Z1~Z4（μm）与外形长、宽（mm），输出斜角长度、高度差与平面度（°），与 Excel 测算表公式一致；平面度页支持多行记录（添加后保留长宽、只清 Z 值）、合格上限判定着色、复制选中、CSV 导出与一键清零；平面度页新增撤回（Ctrl+Z）、回车添加记录、记录与上限自动保存（重开恢复）、JSON 另存为 / 打开；顶部模块导航条支持拖动调整顺序（按住拖到另一个标签上释放），顺序自动记忆",
-    "size":  95847729
+    "version":  "6.5.0",
+    "url":  "https://gitee.com/lingyue001/aurascope-repo/releases/download/v6.5.0/Aurascope-6.5.0.zip",
+    "page":  "https://gitee.com/lingyue001/aurascope-repo/releases/tag/v6.5.0",
+    "notes":  "顶部模块导航条改为圆角浮动栏（高度 56 → 44px），选中项由静态下划线改为浅蓝胶囊，切换时在项之间滑动（200ms）；导航项三态层次理顺：未选中 / 悬停（中性灰胶囊）/ 选中（浅蓝胶囊 + 深蓝字 + 加粗），悬停不再与选中撞色；新增键盘导航：方向键与 Home / End 按拖动后的顺序切模块，Ctrl+Tab / Ctrl+Shift+Tab 循环切换；恢复键盘焦点环（仅键盘操作时显示，鼠标点击不显示）；拖动排序新增落点反馈：悬停目标显示插入线，并按落点在目标左 / 右半决定插入前还是插入后",
+    "size":  95853717
 }
